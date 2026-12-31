@@ -1,0 +1,123 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فحص أكواد المنتجات المكررة — محل السيد سعد</title>
+<style>
+  :root { --ink:#182230; --muted:#7d8795; --border:#e8e9e8; --coral:#e66e55; --green:#4d9471; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:#f7f6f3; color:var(--ink); font-family:'Segoe UI', Tahoma, Arial, sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  p.lead { color:var(--muted); font-size:13px; margin:0 0 18px; line-height:1.7; }
+  .card { background:#fff; border:1px solid var(--border); border-radius:10px; padding:18px 20px; margin-bottom:16px; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  input[type=file] { font:inherit; font-size:13px; }
+  .hint { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th, td { padding:9px 8px; border-bottom:1px solid #f0f1f0; font-size:12px; text-align:right; }
+  th { color:var(--muted); font-weight:600; background:#faf9f6; }
+  .code { font-family:Consolas, monospace; direction:ltr; display:inline-block; }
+  .keep { color:var(--green); font-weight:700; }
+  .new { color:var(--coral); font-weight:700; }
+  .group { border:1px solid var(--border); border-radius:9px; padding:12px 14px; margin-bottom:12px; }
+  .group h3 { margin:0 0 4px; font-size:14px; }
+  .group .meta { color:var(--muted); font-size:11px; }
+  .empty { color:var(--green); font-size:13px; }
+  .note { background:#fff8e8; border-radius:9px; padding:12px 14px; font-size:12px; line-height:1.8; color:#7a5a19; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>فحص أكواد المنتجات المكررة</h1>
+  <p class="lead">اختار ملف النسخة الاحتياطية اللي البرنامج بيصدّره (نسخة احتياطية) وشوف الأكواد المتكررة والاقتراح لكل منتج. الشاشة دي <strong>للعرض فقط</strong>: مش بتعدّل أي بيانات ومش بتحفظ أي حاجة.</p>
+
+  <div class="card">
+    <div class="row">
+      <input type="file" id="file" accept=".json,application/json">
+      <span class="hint">الملف: «السيد سعد-نسخة-احتياطية-….json»</span>
+    </div>
+    <p class="hint" id="status"></p>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<script>
+const norm = (v) => (v || '').toString().trim().replace(/\s+/g, ' ').toLowerCase()
+const money = (v) => (Number(v) || 0).toLocaleString('ar-EG')
+
+function countUsage(backup, product) {
+  const name = norm(product.name)
+  let sales = 0, purchases = 0, movements = 0
+  ;(backup.sales || []).forEach((sale) => (sale.items || []).forEach((item) => { if (norm(item.product) === name) sales++ }))
+  ;(backup.purchases || []).forEach((purchase) => (purchase.items || []).forEach((item) => { if (norm(item.product) === name) purchases++ }))
+  ;(backup.stockMovements || []).forEach((movement) => { if (norm(movement.product) === name) movements++ })
+  return { sales, purchases, movements }
+}
+
+function build(backup) {
+  const products = backup.products || []
+  const groups = new Map()
+  products.forEach((product) => {
+    const key = norm(product.code)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(product)
+  })
+  const dupes = [...groups.entries()].filter(([, list]) => list.length > 1)
+  const out = document.getElementById('out')
+  if (!dupes.length) {
+    out.innerHTML = '<div class="card"><p class="empty">مفيش أي كود مكرر في النسخة دي.</p></div>'
+    return
+  }
+  const taken = new Set(products.map((p) => norm(p.code)))
+  let html = ''
+  let totalMoved = 0
+  dupes.forEach(([code, list]) => {
+    const scored = list.map((product) => ({ product, usage: countUsage(backup, product) }))
+    scored.sort((a, b) => (b.usage.sales + b.usage.purchases + b.usage.movements) - (a.usage.sales + a.usage.purchases + a.usage.movements))
+    const rows = scored.map((entry, index) => {
+      const { product, usage } = entry
+      let decision
+      if (index === 0) decision = '<span class="keep">يفضل بالكود الحالي</span>'
+      else {
+        let suffix = 2, candidate = product.code + '-' + suffix
+        while (taken.has(norm(candidate))) { suffix++; candidate = product.code + '-' + suffix }
+        taken.add(norm(candidate))
+        totalMoved++
+        decision = '<span class="new">كود جديد: ' + candidate + '</span>'
+      }
+      return '<tr><td>' + product.name + '</td><td><span class="code">' + product.code + '</span></td>' +
+        '<td>' + money(product.stock) + '</td><td>' + money(product.cost) + '</td><td>' + money(product.price) + '</td>' +
+        '<td>' + usage.sales + ' بيع · ' + usage.purchases + ' شراء · ' + usage.movements + ' حركة مخزون</td>' +
+        '<td>' + decision + '</td></tr>'
+    }).join('')
+    html += '<div class="group"><h3>الكود <span class="code">' + code + '</span> متكرر على ' + list.length + ' منتجات</h3>' +
+      '<p class="meta">المنتج اللي عليه أكتر حركات بيفضل بالكود الأصلي عشان فواتيره تفضل مربوطة بيه.</p>' +
+      '<table><thead><tr><th>المنتج</th><th>الكود</th><th>الكمية</th><th>سعر الشراء</th><th>سعر البيع</th><th>الحركات</th><th>الاقتراح</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+  })
+  out.innerHTML = html +
+    '<div class="note">إجمالي ' + dupes.length + ' كود مكرر، و' + totalMoved + ' منتج هياخد كود جديد.<br>' +
+    'مفيش فاتورة ولا حركة مخزون هتتغير، ومفيش كمية هتتحذف: كل منتج هيفضل موجود بنفس الكمية والأسعار، والكود القديم هيفضل على الفواتير القديمة زي ما هو.</div>'
+}
+
+document.getElementById('file').addEventListener('change', (event) => {
+  const file = event.target.files && event.target.files[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    try {
+      const backup = JSON.parse(String(reader.result))
+      if (!Array.isArray(backup.products)) throw new Error('no products')
+      document.getElementById('status').textContent = 'تم تحميل ' + backup.products.length + ' منتج.'
+      build(backup)
+    } catch (error) {
+      document.getElementById('status').textContent = 'الملف مش نسخة احتياطية صالحة.'
+    }
+  }
+  reader.readAsText(file)
+})
+</script>
+</body>
+</html>
